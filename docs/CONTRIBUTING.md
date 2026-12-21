@@ -33,14 +33,20 @@ Thank you for your interest in contributing to the Godot InappReview Plugin! Thi
 │   ├-- ?.gradle.kts                         # Any extra addon-specific Gradle configuration (configured in
 │   │                                        # addon/config/addon-build.properties) for the plugin goes here
 │   ├-- build/
-│   │   └-- output/                          # Generated GDScript code
+│   │   ├-- output/                          # Generated GDScript code
+│   │   ├-- integration-test/project/        # Assembled headless Godot test project (generated)
+│   │   └-- test-results/integrationTest/    # Integration test JUnit XML results
 │   │
 │   ├-- config/
 │   │   └-- addon-build.properties           # Gradle build customization for addon module
 │   │
+│   ├-- godot-editor/                        # Downloaded Godot editor for integration tests (gitignored;
+│   │                                        # default location; configurable via local.properties)
+│   │
 │   └-- src/
 │       ├-- main                             # Main GDScript templates
-│       └-- shared                           # GDScript templates in common with other plugins, if any
+│       ├-- shared                           # GDScript templates in common with other plugins, if any
+│       └-- test/integration/                # Headless Godot integration tests (runner + test suites)
 │
 ├-- android/                               # Android platform module
 │   ├-- android-build.gradle.kts             # Android build configuration
@@ -78,10 +84,13 @@ Thank you for your interest in contributing to the Godot InappReview Plugin! Thi
 │   │       ├-- base-conventions.gradle.kts  # Core convention plugin - applied by every module
 │   │       ├-- BuildConfig.kt               # Reads build.properties + per-module *-build.properties
 │   │       ├-- GodotConfig.kt               # Reads godot.properties
+│   │       ├-- GodotEditor.kt               # Godot editor download URL + host platform (integration tests)
 │   │       ├-- IosConfig.kt                 # Reads ios/config/ios.properties
+│   │       ├-- JUnitResults.kt              # Reads JUnit XML results (Android unit + integration tests)
 │   │       ├-- PluginConfig.kt              # Reads plugin.properties
 │   │       ├-- ProjectExtensions.kt         # loadPluginConfig(), loadGodotConfig(), loadIosConfig(), loadBuildConfig()
-│   │       └-- SpmDependency.kt             # Data class for spm_dependencies.json entries
+│   │       ├-- SpmDependency.kt             # Data class for spm_dependencies.json entries
+│   │       └-- TestReporting.kt             # Shared TEST RESULTS / CODE COVERAGE console tables
 │   │
 │   ├-- config/
 │   │   ├-- build.properties                 # Build-related property configuration & customization
@@ -109,7 +118,8 @@ Thank you for your interest in contributing to the Godot InappReview Plugin! Thi
 │   ├-- config/
 │   │   ├-- ios.properties                   # iOS configuration
 │   │   ├-- ios-build.properties             # Gradle build customization for ios module
-│   │   ├-- spm_dependencies.json            # SPM dependency configuration
+│   │   ├-- spm_dependencies.json            # SPM dependency configuration (main plugin target)
+│   │   ├-- spm_test_dependencies.json       # Optional: SPM dependency configuration (test target only)
 │   │   └-- *.gdip                           # Godot iOS plugin config
 │   │
 │   └-- godot/                               # Downloaded Godot source (default location; configurable via local.properties)
@@ -206,6 +216,8 @@ const SPM_DEPENDENCIES: Array = [ @spmDependencies@ ]
 const SPM_DEPENDENCIES: Array = [ {&"url": "https://github.com/owner/repo", &"version": "1.2.3", &"products": ["ProductA", "ProductB"]}, {&"url": "https://github.com/other/pkg", &"version": "2.0.0", &"products": ["ProductC"]} ]
 ```
 
+> **Note:** `IosConfig.spmDependencies` only reflects `ios/config/spm_dependencies.json` (the **main plugin target**'s dependencies). The optional `ios/config/spm_test_dependencies.json` file (test-target-only SPM dependencies) is read directly by the iOS build's Gradle tasks at execution time and is **not** part of `IosConfig` or the `@spmDependencies@` token — see [SPM Dependencies](#-ios-configuration) below.
+
 ---
 
 ## <img src="https://raw.githubusercontent.com/godot-mobile-plugins/godot-inapp-review/main/addon/src/main/icon.png" width="24"> Prerequisites
@@ -268,6 +280,7 @@ These tools are needed when running `checkFormat` or `applyFormat` tasks:
 - **clang-format** - ObjC/C++ formatter: `brew install clang-format` (iOS only)
 - **swiftlint** - Swift linter/formatter: `brew install swiftlint` (iOS only)
 - **gdformat** - GDScript formatter: install via the Godot toolchain
+- **rubocop** - Ruby linter/formatter: `gem install rubocop` (also used to lint `script/spm_manager.rb`)
 
 ### Verifying Prerequisites
 
@@ -315,7 +328,8 @@ The build files are static and shared across all GMP plugins. Any plugin-specifi
     └-- config/
         ├-- ios.properties                 # iOS configuration
         ├-- ios-build.properties           # Gradle build customization for ios module
-        └-- spm_dependencies.json          # SPM dependency configuration
+        ├-- spm_dependencies.json          # SPM dependency configuration (main plugin target)
+        └-- spm_test_dependencies.json     # Optional: SPM dependency configuration (test target only)
 ```
 
 ### <img src="https://raw.githubusercontent.com/godot-mobile-plugins/godot-inapp-review/main/addon/src/main/icon.png" width="20"> Common Configuration
@@ -334,7 +348,7 @@ The `common/config/godot.properties` file contains core Godot version settings:
 
 ```properties
 # Godot configuration
-godotVersion=4.6                  # Target Godot version
+godotVersion=4.8                  # Target Godot version
 godotReleaseType=stable           # Release type: stable, dev6, beta3, rc1, etc.
 ```
 
@@ -348,6 +362,12 @@ root.extra.anotherProperty=property value
 
 # Extra Gradle scripts applied to the root project only
 root.gradle.another=another.gradle.kts
+
+# Run the headless Godot integration tests (default: false when absent)
+integrationTests.enabled=true
+
+# GMP Menu release bundled into addons/GMPShared/menu/ (empty: no menu)
+gmpMenuVersion=2.0
 ```
 
 Per-module extra properties and scripts are configured in each module's own `*-build.properties` file (see [Build Customization](#-build-customization) below).
@@ -357,6 +377,13 @@ Per-module extra properties and scripts are configured in each module's own `*-b
 - `pluginVersion` - Semantic version for releases
 - `godotVersion` - Must match your target Godot version
 - `godotReleaseType` - Determines which Godot binary to download
+- `gmpMenuVersion` - [GMP Menu](https://github.com/godot-mobile-plugins/gmp-menu) release bundled with the addon (see [GMP Menu](#gmp-menu))
+
+#### GMP Menu
+
+Every plugin ships the GMP Menu editor plugin in `addons/GMPShared/menu/`. It is not part of this repository: the `downloadGmpMenu` task downloads `GmpMenu-v<gmpMenuVersion>.zip` from the [gmp-menu releases](https://github.com/godot-mobile-plugins/gmp-menu/releases), and `installGmpMenu` extracts it into the addon output whenever the GDScript is generated. The release includes `gmp.json`, the plugin catalog the menu shows when the Godot editor is offline.
+
+To update the menu, change `gmpMenuVersion` in `common/config/build.properties`. Downloaded archives are cached in `addon/gmp-menu/`; delete an archive to download it again. When the plugin is enabled in the editor, it also enables the GMP Menu.
 
 ### <img src="https://raw.githubusercontent.com/godot-mobile-plugins/godot-inapp-review/main/addon/src/main/icon.png" width="20"> Build Customization
 
@@ -443,6 +470,26 @@ lib.dir=/path/to/your/shared/aar
 
 When `lib.dir` is not set, the build uses the `android/libs/` directory. The path supports `~` and environment variable expansion.
 
+#### Godot Editor Directory (integration tests - optional)
+
+The integration tests download the Godot editor for the version in `common/config/godot.properties` into `addon/godot-editor/`. To keep one cached copy for several plugin projects, set `godot.editor.dir` in `local.properties`:
+
+```properties
+# Cache the Godot editor used by the integration tests outside the project
+godot.editor.dir=/path/to/your/shared/godot-editor
+```
+
+The editor is stored in a `<version>-<releaseType>/<platform>/` subdirectory, so different Godot versions can be cached side by side.
+
+#### GMP Menu Directory (optional)
+
+The GMP Menu release archives are cached in `addon/gmp-menu/`. To share them across plugin projects, set `gmp.menu.dir` in `local.properties`:
+
+```properties
+# Cache the GMP Menu release archives outside the project
+gmp.menu.dir=/path/to/your/shared/gmp-menu
+```
+
 **Note:** The Godot headers directory must contain a `GODOT_VERSION` file whose content matches the `godotVersion` property in `common/config/godot.properties`. The `downloadGodotHeaders` Gradle task creates this file automatically when it downloads the headers. If the directory already exists but contains a different version, the build will fail with a clear error message - run `./script/build_ios.sh -gG` to remove the old directory and re-download the correct version.
 
 ### <img src="https://raw.githubusercontent.com/godot-mobile-plugins/godot-inapp-review/main/addon/src/main/icon.png" width="20"> iOS Configuration
@@ -469,9 +516,16 @@ flags=-ObjC,-Wl,...
 
 # Files to include in the app bundle
 bundle_files=res://assets/VisionPlugin/face_landmarker.task
+
+# iOS Simulator used by the testiOS task (see iOS Unit Tests below)
+test_platform=iOS Simulator
+test_destination_name=iPhone 17
+test_os=latest
 ```
 
 The `frameworks`, `embedded_frameworks`, `flags`, and `bundle_files` values are comma-separated lists. The build system parses them into typed lists at configuration time (`IosConfig.kt`) - blank entries are ignored. Values are used as-is for token replacement in GDScript templates and passed directly to `xcodebuild`.
+
+`test_platform`, `test_destination_name`, and `test_os` configure the simulator used to run iOS unit tests - they are matched against `xcrun simctl list devices` to boot a simulator and build the `xcodebuild -destination` value (see [iOS Unit Tests](#ios-unit-tests)). Unlike the other `ios.properties` values, these are **not** exposed as GDScript tokens.
 
 GDScript templates may reference the following tokens for iOS values set in `ios.properties` and `spm_dependencies.json`:
 
@@ -514,6 +568,12 @@ If the plugin has no SPM dependencies:
 
 ]
 ```
+
+Dependencies declared in `spm_dependencies.json` are added to the **main plugin target** (`<pluginModuleName>_plugin`) as compile-only (`--no-link`) dependencies via `script/spm_manager.rb` - they're available for the Swift compiler to resolve imports against, but are not linked into the plugin's static library. The consuming Godot app links them independently at export time using the committed `Package.resolved`.
+
+#### Test-only SPM Dependencies
+
+If a package is needed only by the XCTest target (e.g. a mocking or test-assertion library), declare it in the optional `ios/config/spm_test_dependencies.json` file, using the same `url`/`version`/`products` format as `spm_dependencies.json`. Dependencies in this file are added to the `<pluginModuleName>_plugin_tests` target as normal (compile **and** link) dependencies and are never injected into the main plugin target. If the file does not exist, no test-only dependencies are added and `updateSPMDependencies` logs a warning and skips that step.
 
 ---
 
@@ -590,6 +650,7 @@ Cross-platform builds with the `build.sh` script.
 |--------|-------------|
 | `-a` | Build plugin for Android platform (`-a -- -h` for all options) |
 | `-i` | Build plugin for iOS platform (`-i -- -h` for all options) |
+| `-b` | Build plugin for both Android and iOS platforms |
 | `-c` | Remove existing builds |
 | `-C` | Remove existing builds and archives |
 | `-d` | Uninstall plugin from demo app |
@@ -599,6 +660,7 @@ Cross-platform builds with the `build.sh` script.
 | `-I` | Create iOS release archive |
 | `-M` | Create multi-platform release archive |
 | `-R` | Create all release archives |
+| `-t` | Run tests (Android + iOS) |
 | `-v` | Verify source code format compliance |
 
 #### Output Locations
@@ -642,10 +704,12 @@ Cross-platform builds with the `build.sh` script.
 | `-c` | Clean Android build |
 | `-d` | Uninstall Android plugin from demo app |
 | `-D` | Install Android plugin to demo app |
+| `-f` | Fix source code format issues |
 | `-h` | Display script usage information |
 | `-r` | Build Android plugin with release build variant |
 | `-R` | Create Android release archive |
 | `-t` | Run Android unit tests (prints per-suite pass/fail table and code coverage) |
+| `-v` | Verify source code format compliance |
 
 #### Android Studio
 
@@ -702,6 +766,7 @@ If using Android Studio, make sure to open the root Gradle project from the `com
 | `-c` | Clean existing build |
 | `-d` | Uninstall iOS plugin from demo app |
 | `-D` | Install iOS plugin to demo app |
+| `-f` | Fix source code format issues |
 | `-g` | Remove Godot headers directory |
 | `-G` | Download Godot headers |
 | `-h` | Display help |
@@ -711,6 +776,7 @@ If using Android Studio, make sure to open the root Gradle project from the `com
 | `-R` | Create release archive |
 | `-s` | Simulator build; use with `-b` for simulator debug, `-B` for simulator release |
 | `-t` | Run iOS unit tests (requires macOS and Xcode; Godot headers must be present) |
+| `-v` | Verify source code format compliance |
 
 #### Build Process Explained
 
@@ -732,18 +798,19 @@ The iOS build process involves several steps that are orchestrated automatically
    - Confirms the `GODOT_VERSION` file in the Godot headers directory matches `godotVersion` in `godot.properties`
 
 4. **Update & Resolve SPM Packages**:
-   - Reads dependency definitions from `ios/config/spm_dependencies.json`
-   - Injects package references into the Xcode project via `script/spm_manager.rb` (requires Ruby and the `xcodeproj` gem)
-   - Resolves the packages with `xcodebuild -resolvePackageDependencies`
+   - Reads main-target dependency definitions from `ios/config/spm_dependencies.json` and injects them into the `<pluginModuleName>_plugin` target via `script/spm_manager.rb` (requires Ruby and the `xcodeproj` gem) as compile-only (`--no-link`) dependencies
+   - If `ios/config/spm_test_dependencies.json` exists, injects its dependencies into the `<pluginModuleName>_plugin_tests` target as normal compile-and-link dependencies (see [Test-only SPM Dependencies](#test-only-spm-dependencies))
+   - Resolves both the plugin and test schemes with `xcodebuild -resolvePackageDependencies`
 
 5. **Build XCFrameworks**:
-   - Builds up to four variants via `xcodebuild archive`:
+   - Builds up to four variants via `xcodebuild archive` against the `plugin.xcodeproj/project.xcworkspace` workspace:
      - `buildiOSDebug` - device (arm64), debug
      - `buildiOSRelease` - device (arm64), release
      - `buildiOSDebugSimulator` - simulator (arm64/x86_64), debug
      - `buildiOSReleaseSimulator` - simulator (arm64/x86_64), release
    - The `-s` flag selects simulator variants; without it, device variants are built
    - Archives are created as `.xcarchive` bundles under `ios/build/lib/`
+   - After archiving, any compiled object files belonging to linked SPM dependencies are stripped from the plugin's own static library with `ar -d` (Xcode's `--no-link` only prevents Frameworks-phase linking - it still archives every compiled SPM object into the `.a` via `libtool`), so the resulting `{PluginName}.a` contains only the plugin's own object files
    - XCFrameworks combining device and simulator slices are assembled in `ios/build/framework/`
    - **Only the plugin's own xcframeworks** (`PluginName.debug.xcframework`, `PluginName.release.xcframework`) are copied into the plugin directory and included in release archives
    - SPM dependency xcframeworks produced in `ios/build/DerivedData/` are **not** bundled in the archive; they are resolved by Xcode at Godot iOS export time using the `Package.resolved` file that is committed alongside the Xcode project
@@ -751,6 +818,7 @@ The iOS build process involves several steps that are orchestrated automatically
 #### Output Locations
 
 - **Godot headers:** `ios/godot/` (default) or path set by `godot.dir` in `common/local.properties`
+- **Godot iOS Simulator library (test runs only):** `<godot dir>/bin/libgodot.ios.template_debug.arm64.simulator.a`, downloaded automatically by `downloadGodotiOSLibrary` the first time `testiOS` runs
 - **Build artifacts:** `ios/build/`
 - **xcarchives:** `ios/build/lib/ios_debug.xcarchive`, `ios_release.xcarchive`, `sim_debug.xcarchive`, `sim_release.xcarchive`
 - **Plugin XCFrameworks:** `ios/build/framework/InappReviewPlugin.debug.xcframework`, `InappReviewPlugin.release.xcframework`
@@ -783,6 +851,7 @@ These delegate to the following per-language Gradle sub-tasks:
 | `checkSwiftFormat` | `formatSwiftSource` | Swift | swiftlint | ios |
 | `checkKtsFormat` | `formatKtsSource` | Gradle KTS | ktlint | common |
 | `checkBashScriptFormat` | `applyBashScriptFormat` | Bash | shellcheck | common |
+| `checkRubyScriptFormat` | `applyRubyScriptFormat` | Ruby | Rubocop | common |
 | `checkEditorConfig` | _(n/a)_ | All files | editorconfig-checker | common |
 
 Sub-tasks can also be run individually. For example, to check only GDScript formatting:
@@ -792,7 +861,7 @@ cd common
 ./gradlew :addon:checkGdscriptFormat
 ```
 
-Sub-tasks that require external tools (`ktlint`, `shellcheck`, `editorconfig-checker`, `clang-format`, `swiftlint`, `gdformat`) will fail with a clear error if the tool is not found on `PATH`. See [Prerequisites](#-prerequisites) for installation instructions.
+Sub-tasks that require external tools (`ktlint`, `shellcheck`, `editorconfig-checker`, `clang-format`, `swiftlint`, `gdformat`, `rubocop`) will fail with a clear error if the tool is not found on `PATH`. See [Prerequisites](#-prerequisites) for installation instructions.
 
 ---
 
@@ -841,6 +910,8 @@ The `printTestSummary` Gradle task orchestrates three steps automatically:
 | 2 | `createDebugUnitTestCoverageReport` | Generates the JaCoCo XML and HTML coverage report. |
 | 3 | `printTestSummary` | Prints a per-suite pass/fail table and overall coverage summary to the console, then exits non-zero if any tests failed. |
 
+`printTestSummary` reads the JUnit XML results and the JaCoCo XML report itself (Android-specific). The tables and the failure check come from the shared build logic in `common/build-logic/src/main/java/TestReporting.kt`, which iOS also uses (see [Shared test reporting](#shared-test-reporting)).
+
 #### Test dependencies
 
 Test library versions are managed in `common/gradle/libs.versions.toml`. The version catalog uses a naming convention to assign dependencies to the correct configurations automatically:
@@ -873,19 +944,19 @@ Place new test files under `android/src/test/java/` (or `kotlin/`) mirroring you
 
 ### iOS Unit Tests
 
-iOS tests are written with **XCTest** and live under `ios/test/unit/`. There are two test files:
+iOS tests are written with **XCTest** and live under `ios/src/test/unit/`. There are two test files:
 
 | File | Language | Coverage |
 |------|----------|---------|
 | `InappReviewTests.swift` | Swift | `InappReview` class — init, `isActiveKey`, `onThisHappened` callback, ObjC bridging, concurrency |
 | `InappReviewLoggerTests.mm` | Objective-C++ | `inapp_review_log` global — initialization, all log levels, format string handling |
 
-The tests are compiled into the `inapp_review_plugin_tests` Xcode test bundle target, which declares a dependency on the main `inapp_review_plugin` static library target. The Xcode scheme used by the build system is `inapp_review_plugin_tests`.
+The tests are compiled into the `inapp_review_plugin_tests` Xcode test bundle target, which declares a dependency on the main `inapp_review_plugin` static library target. The Xcode scheme used by the build system is `inapp_review_plugin_tests`, run against the `plugin.xcodeproj/project.xcworkspace` workspace (rather than the bare `.xcodeproj`) so that SPM test dependencies resolve correctly.
 
 #### Running iOS tests
 
 ```bash
-# Run all iOS tests and print a pass/fail summary
+# Run all iOS tests and print a pass/fail + coverage summary
 ./script/build_ios.sh -t
 
 # Or via Gradle directly
@@ -893,20 +964,37 @@ cd common
 ./gradlew :ios:testiOS
 ```
 
-> **Note:** iOS tests require macOS and Xcode. The Godot headers must already be present in `ios/godot/` (or the path configured by `godot.dir`). If they are missing, run `./script/build_ios.sh -G` first.
+> **Note:** iOS tests require macOS and Xcode. Godot headers and the Godot iOS Simulator debug library are downloaded automatically as part of the `testiOS` task graph the first time tests run (skipped if already present) - there's no need to run `./script/build_ios.sh -G` first.
 
 #### What the pipeline does
 
-The `testiOS` Gradle task runs:
+Running `testiOS` triggers the following, in order:
 
-```
-xcodebuild test
-  -project ios/plugin.xcodeproj
-  -scheme inapp_review_plugin_tests
-  -destination 'platform=iOS Simulator,...'
-```
+1. **Download prerequisites** - `downloadGodotHeaders` and `downloadGodotiOSLibrary` fetch the Godot headers and the `libgodot.ios.template_debug.arm64.simulator.a` static library into the configured Godot directory.
+2. **Validate configuration** - `validateGodotVersion` and `validateSwiftVersion` check the downloaded Godot version and the configured `swift_version`; `syncSwiftVersionToPbxproj` writes `swift_version` into `project.pbxproj`.
+3. **Resolve SPM dependencies** - `resolveSPMDependencies` resolves both the plugin and test schemes.
+4. **Boot the simulator** - `bootiOSSimulator` looks up the simulator named by `test_destination_name` in `ios/config/ios.properties` via `xcrun simctl list devices`, boots it headlessly, and waits (up to 30s) for it to finish booting.
+5. **Run the tests**, with code coverage enabled, against the booted simulator:
+   ```
+   xcodebuild test
+     -workspace ios/plugin.xcodeproj/project.xcworkspace
+     -scheme inapp_review_plugin_tests
+     -destination 'id=<booted simulator UDID>'
+     -derivedDataPath ios/build/DerivedData
+     -resultBundlePath ios/build/TestResults/testiOS.xcresult
+     -enableCodeCoverage YES
+     GODOT_DIR=<godot dir>
+     SWIFT_VERSION=<swift_version>
+   ```
+   If no simulator UDID is available (e.g. `bootiOSSimulator` was skipped and `SIMULATOR_UDID` isn't set in the environment), the destination falls back to `platform=<test_platform>,name=<test_destination_name>,OS=<test_os>` built from `ios.properties`.
+6. **Print a summary** - `testiOS` is `finalizedBy` `printTestSummaryiOS`, which reads the `.xcresult` bundle with `xcrun xcresulttool` and `xcrun xccov` (iOS-specific) and prints the shared TEST RESULTS table (per-suite pass/fail counts) and CODE COVERAGE table (line coverage per target). See [Shared test reporting](#shared-test-reporting).
 
-The task exits non-zero if any test fails and prints `xcodebuild`'s test output to the console.
+`testiOS` ignores the `xcodebuild` exit code so the summary always runs; `printTestSummaryiOS` then fails the build if any test failed.
+
+#### Output
+
+- **Test result bundle:** `ios/build/TestResults/testiOS.xcresult`
+- **Console summary:** printed automatically after every `testiOS` run by `printTestSummaryiOS`
 
 #### Xcode project wiring
 
@@ -923,11 +1011,113 @@ The test target is wired into the Xcode project as follows:
 
 #### Writing new iOS tests
 
-Swift tests: add a new `XCTestCase` subclass to `ios/test/unit/` and register the file in the `inapp_review_plugin_tests` target's Sources build phase in `project.pbxproj`.
+Swift tests: add a new `XCTestCase` subclass to `ios/src/test/unit/` and register the file in the `inapp_review_plugin_tests` target's Sources build phase in `project.pbxproj`.
 
-Objective-C++ tests: add a `.mm` file to `ios/test/unit/`. Import `inapp_review_logger.h` for logger access or `inapp_review_plugin.h` for the plugin class. Add the file to the Sources build phase the same way.
+Objective-C++ tests: add a `.mm` file to `ios/src/test/unit/`. Import `inapp_review_logger.h` for logger access or `inapp_review_plugin.h` for the plugin class. Add the file to the Sources build phase the same way.
 
 > **Note on Godot engine classes:** `InappReviewPlugin` (the `Object` subclass), `inapp_review_plugin_init()`, and `inapp_review_plugin_deinit()` all depend on `memnew`/`memdelete` and `Engine::get_singleton()`, which are Godot engine internals unavailable in a plain XCTest host. Test those paths using GDScript integration tests via the Godot editor or the [GUT](https://github.com/bitwes/Gut) framework instead.
+
+---
+
+### Integration Tests (headless Godot)
+
+The integration tests start the Godot editor binary in headless mode (no window) and check the plugin's GDScript side: that the generated addon files load without errors, and that the `InappReview` node behaves correctly when the mobile (Android/iOS) part of the plugin is missing, as on desktop. They use a small custom runner and do not need the Android SDK, Xcode, or a device. Supported on macOS and Linux.
+
+#### Enabling
+
+The tests are controlled by `integrationTests.enabled` in `common/config/build.properties`:
+
+```properties
+integrationTests.enabled=true
+```
+
+When the key is `false` or absent, `runIntegrationTests` only prints a notice; nothing is downloaded.
+
+#### Configuring
+
+- **Godot version:** taken from `godotVersion` and `godotReleaseType` in `common/config/godot.properties`, the same values used for the Android library and iOS headers. Nothing else needs to change when you update Godot.
+- **Editor cache:** the editor is downloaded once by `downloadGodotEditor` into `addon/godot-editor/<version>-<releaseType>/<platform>/` and reused on later runs. Set `godot.editor.dir` in `common/local.properties` to use another location (see [Local Configuration](#-local-configuration)). Delete the directory to force a fresh download.
+
+#### Running integration tests
+
+```bash
+cd common
+./gradlew :addon:runIntegrationTests
+```
+
+#### What the pipeline does
+
+| Step | Gradle Task | Description |
+|------|-------------|-------------|
+| 1 | `downloadGodotEditor` | Downloads `Godot_v<version>-<releaseType>_<platform>.zip` from `godotengine/godot-builds` releases and extracts it. Skipped when the matching version is already cached. |
+| 2 | `prepareIntegrationTestProject` | Generates the addon GDScript (`generateGDScript`, `generateSharedGDScript`, `installGmpMenu`, `copyAssets`) and assembles a Godot project in `addon/build/integration-test/project/` from `addon/src/test/integration/` plus the generated `addons/` folders. The demo project is not used. |
+| 3 | `runIntegrationTests` | Runs `godot --headless --import` so global classes are registered, then runs `res://runner/IntegrationTestRunner.gd`. The runner writes one JUnit XML file per suite; the task prints them with the shared TEST RESULTS table and fails the build if any test failed or Godot exited with an error. |
+
+Godot's import log is saved to `addon/build/integration-test/import.log`.
+
+#### Output
+
+- **Test results XML:** `addon/build/test-results/integrationTest/TEST-<suite>.xml` (standard JUnit format)
+- **Console:** one `PASS`/`FAIL` line per test, followed by the TEST RESULTS table
+
+Errors and warnings that a test triggers on purpose (for example, a method called while the native plugin is missing) are printed by Godot as `ERROR:` or `WARNING:` lines with a backtrace. They are expected when the test passes.
+
+#### Layout
+
+```text
+addon/src/test/integration/
+├-- project.godot                    # Minimal project settings for the test project
+├-- runner/
+│   ├-- IntegrationTestRunner.gd     # Entry point: finds suites, runs tests, writes JUnit XML
+│   ├-- IntegrationTest.gd           # Base class for test suites (assertions, expect_error)
+│   └-- ErrorCollector.gd            # Captures engine errors so unexpected ones fail the test
+└-- tests/
+    ├-- test_inapp_review_loading.gd          # Addon files load without errors
+    └-- test_inapp_review_without_native.gd   # Behavior when the mobile plugin is missing
+```
+
+#### Writing new integration tests
+
+1. Add a file to `addon/src/test/integration/tests/` whose name ends in `.gd` (by convention `test_<topic>.gd`). Each file is one suite.
+2. Make it `extends IntegrationTest` and add methods whose names start with `test_`. Tests may use `await`; optional `before_each()` / `after_each()` run around every test.
+3. Run `./gradlew :addon:runIntegrationTests`.
+
+```gdscript
+extends IntegrationTest
+
+
+func test_node_can_be_added_to_tree() -> void:
+	var __node: InappReview = InappReview.new()
+	tree.root.add_child(__node)
+	await wait_frames()
+	expect_warning("singleton not found")  # Expected: no native plugin on desktop
+	assert_true(__node.is_inside_tree())
+	__node.free()
+```
+
+Available helpers: `assert_true`, `assert_false`, `assert_eq`, `assert_not_null`, `expect_error(substring, count = 1)`, `expect_warning(substring, count = 1)`, `wait_frames(count = 1)` and the `tree` (`SceneTree`) property.
+
+Every engine error logged during a test (including `push_error` and script errors) fails the test unless the test consumes it with `expect_error()`. Warnings (`push_warning`) don't fail a test; use `expect_warning()` to check that one was logged. Errors logged while a suite script is loading are reported as a failed `_load_suite` test case.
+
+The tests run on a Godot editor build, like a project run from the editor. There the plugin node reports the missing mobile singleton as a warning; inside the editor it reports nothing, and exported builds report it as an error.
+
+---
+
+### Shared test reporting
+
+Both platforms print their test summaries with shared code in `common/build-logic/src/main/java/TestReporting.kt`. Each platform build script reads its own results and passes them in:
+
+| Shared API | Purpose |
+|------------|---------|
+| `SuiteResult` | Pass/fail/skip counts for one test suite. |
+| `printTestResultsTable(suites, emptyNotice)` | Prints the TEST RESULTS table, or the `emptyNotice` lines when there are no results. Returns `true` if any test failed. |
+| `failBuildIfTestsFailed(suites, dash)` | Throws a `GradleException` ("N test(s) failed ...") when any test failed. Call it after printing both tables. |
+| `CoverageRow` | One CODE COVERAGE row: name, covered, total (missed and percentage are derived). |
+| `printCoverageTable(nameHeader, rows, emptyNotice, headerNotes)` | Prints the CODE COVERAGE table with Covered / Missed / Total / Coverage columns. |
+
+JUnit XML result files are read by `parseSuiteResults()` in `common/build-logic/src/main/java/JUnitResults.kt`, which is used by both the Android unit tests and the integration tests. The integration tests print only the TEST RESULTS table (no coverage).
+
+Android fills the coverage table with one row per JaCoCo counter (`Metric` column: Instructions, Branches, Lines, Methods, Classes). iOS fills it with one row per build target (`Target` column, line coverage). To change how the tables look, edit `TestReporting.kt`. To change how results are read, edit the platform build script (`android/android-build.gradle.kts` or `ios/ios-build.gradle.kts`).
 
 ---
 
@@ -1005,7 +1195,7 @@ This creates:
 - [ ] Build release archives
 - [ ] Create GitHub release
 - [ ] Upload archives to release & publish
-- [ ] Close GitHub milestone
+- [ ] Close GitHub milestone (creates a draft release with the archives and `gmp-release.json`)
 - [ ] Post GitHub announcement
 - [ ] Update Asset Library listing
 - [ ] Update Asset Store listing
@@ -1177,6 +1367,40 @@ Validates formatting of all Gradle Kotlin DSL build files using two tools:
 
 ---
 
+### Integration CI (`integration-ci.yml`)
+
+**Trigger:** Pull requests targeting `main` that touch any of the following paths:
+
+- `common/config/**`
+- `common/**/*.gradle.kts`
+- `common/build-logic/src/**`
+- `addon/config/**`
+- `addon/src/**`
+- `addon/**/*.gradle.kts`
+
+**Runner:** `ubuntu-22.04`
+
+**Purpose:**
+
+Run the headless Godot integration tests for the plugin's GDScript side after each PR submission.
+
+**What it does:**
+
+Runs `./gradlew :addon:runIntegrationTests` from `common/`, which downloads the Godot editor for the configured Godot version, runs the tests headless and prints the TEST RESULTS table. The JUnit XML results are uploaded as the `integration-test-results` artifact even when tests fail, and the job then fails if any test failed. The step is skipped (and the job passes) when `integrationTests.enabled` is not `true`.
+
+**Steps summary:**
+
+| Step | Description |
+|------|-------------|
+| Checkout | Checks out the repository |
+| Set up JDK | Installs Temurin JDK 17 |
+| Make Gradle wrapper executable | `chmod +x common/gradlew` |
+| Run integration tests | Runs `./gradlew :addon:runIntegrationTests` (continues on error) |
+| Upload integration test results | Uploads `addon/build/test-results/integrationTest/` |
+| Fail job if tests failed | Re-fails the job after the upload |
+
+---
+
 ### iOS Build (`ios-build.yml`)
 
 **Trigger:** Pull requests targeting `main` that touch any of the following paths:
@@ -1331,7 +1555,7 @@ Several workflows reference local composite actions under `.github/actions/` rat
 ./script/install.sh -t /path/to/your/project -z /path/to/InappReviewPlugin-*.zip
 
 # Example
-./script/install.sh -t ~/MyGame -z release/InappReviewPlugin-Multi-v6.0.zip
+./script/install.sh -t ~/MyGame -z release/InappReviewPlugin-Multi-v5.3.zip
 ```
 
 ---
@@ -1408,6 +1632,30 @@ gem install xcodeproj --user-install
 # The build system will also install it automatically if Ruby is available.
 ```
 
+**Problem:** `ERROR: Simulator '<name>' not found` when running tests
+```bash
+# bootiOSSimulator matches test_destination_name from ios/config/ios.properties
+# against available simulators. Solution: list available simulators and update
+# test_destination_name to match an installed device:
+xcrun simctl list devices available
+```
+
+#### Gradle / IDE
+
+**Problem:** `build-logic` tasks rerun on every build (never `UP-TO-DATE`), or fail intermittently with missing generated files
+```bash
+# Cause: the IDE (e.g. VS Code Java extension) imports common/build-logic as a separate
+# Gradle project, builds it with its own Gradle version, and writes to the same build/
+# directory. Each build then deletes the other's outputs as stale.
+# Confirm: run `./gradlew help --info` twice from common/ and look for
+#   "Deleting stale output file" and "Output property ... has been removed".
+# Solution (VS Code): exclude build-logic from Java project import in .vscode/settings.json:
+#   "java.import.exclusions": ["**/node_modules/**", "**/.metadata/**",
+#     "**/archetype-resources/**", "**/META-INF/maven/**", "**/common/build-logic/**"]
+# Then close the IDE and remove the stale IDE-generated output:
+rm -rf common/build-logic/bin common/build-logic/build common/build-logic/.gradle
+```
+
 #### Tests
 
 **Problem:** Android tests fail with `ClassNotFoundException` for JUnit 5
@@ -1450,10 +1698,19 @@ grep "inapp_review_plugin_tests" ios/plugin.xcodeproj/project.pbxproj
 # available in the XCTest host. Move those tests to GDScript integration tests.
 ```
 
+**Problem:** `printTestSummaryiOS` reports "No xcresult bundle found"
+```bash
+# testiOS didn't produce a result bundle - usually because plugin.xcodeproj/
+# project.xcworkspace is missing, or bootiOSSimulator failed to boot a
+# simulator. Verify the simulator exists, then re-run:
+xcrun simctl list devices available
+./script/build_ios.sh -t
+```
+
 ### Getting Help
 
 - Check existing [GitHub Issues](https://github.com/godot-mobile-plugins/godot-inapp-review/issues)
-- Check exısting [GitHub Discussions](https://github.com/godot-mobile-plugins/godot-inapp-review/discussions)
+- Check existing [GitHub Discussions](https://github.com/godot-mobile-plugins/godot-inapp-review/discussions)
 - Review [Godot documentation](https://docs.godotengine.org/)
 
 ---
@@ -1524,5 +1781,3 @@ Include:
 - [Android Developer Documentation](https://developer.android.com/)
 - [iOS Developer Documentation](https://developer.apple.com/documentation/)
 - [Gradle Documentation](https://docs.gradle.org/)
-
----

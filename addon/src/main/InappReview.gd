@@ -39,8 +39,11 @@ func _update_plugin() -> void:
 		if Engine.has_singleton(PLUGIN_SINGLETON_NAME):
 			_plugin_singleton = Engine.get_singleton(PLUGIN_SINGLETON_NAME)
 			_connect_signals()
-		elif not OS.has_feature("editor_hint"):
-			GmpLogger.log_error("%s singleton not found!" % PLUGIN_SINGLETON_NAME)
+		elif OS.has_feature("editor_runtime"):
+			# Run from the Godot editor: the mobile plugin can't be present, so only warn
+			GmpLogger.log_warn("%s singleton not found on this platform!" % PLUGIN_SINGLETON_NAME)
+		elif not OS.has_feature("editor"):
+			GmpLogger.log_error("%s singleton not found on this platform!" % PLUGIN_SINGLETON_NAME)
 
 
 func _connect_signals() -> void:
