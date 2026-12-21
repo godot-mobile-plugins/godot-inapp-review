@@ -1555,7 +1555,7 @@ Several workflows reference local composite actions under `.github/actions/` rat
 ./script/install.sh -t /path/to/your/project -z /path/to/InappReviewPlugin-*.zip
 
 # Example
-./script/install.sh -t ~/MyGame -z release/InappReviewPlugin-Multi-v5.3.zip
+./script/install.sh -t ~/MyGame -z release/InappReviewPlugin-Multi-v5.4.zip
 ```
 
 ---
