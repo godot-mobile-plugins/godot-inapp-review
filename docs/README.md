@@ -13,6 +13,14 @@
 
 <br>
 
+<table>
+	<tr>
+		<td width="99999" align="center">Development of this project is entirely funded by the community. <b><a href="https://github.com/sponsors/cengiz-pz">Consider donating to support!</a></b></td>
+	</tr>
+</table>
+
+<br>
+
 # <img src="https://raw.githubusercontent.com/godot-mobile-plugins/godot-inapp-review/main/addon/src/main/icon.png" width="24"> Godot In-app Review Plugin
 
 The **Godot In-app Review Plugin** lets you trigger native in‑app review prompts on **Android (Google Play Store)** and **iOS (Apple App Store)** using a single, unified **GDScript API**. This allows players to leave ratings and reviews without ever leaving your game, following each platform’s official guidelines.
@@ -175,7 +183,7 @@ The demo project exists solely to demonstrate usage and provide sample code. Bec
 
 Developed by [Cengiz](https://github.com/cengiz-pz)
 
-Based on [Godot Mobile Plugin Template v7](https://github.com/godot-mobile-plugins/godot-plugin-template/tree/v7)
+Based on [Godot Mobile Plugin Template v9](https://github.com/godot-mobile-plugins/godot-plugin-template/tree/v9)
 
 Original repository: [Godot In-app Review Plugin](https://github.com/godot-mobile-plugins/godot-inapp-review)
 

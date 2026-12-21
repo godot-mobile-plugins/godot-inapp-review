@@ -1,5 +1,5 @@
 ;
-; © 2024-present https://github.com/cengiz-pz
+; © 2026-present Godot Mobile Plugins (https://github.com/godot-mobile-plugins)
 ;
 
 [config]
@@ -8,8 +8,6 @@ binary="@pluginName@.xcframework"
 
 initialization="@iosInitializationMethod@"
 deinitialization="@iosDeinitializationMethod@"
-
-use_swift_runtime=true
 
 [dependencies]
 linked=[]
